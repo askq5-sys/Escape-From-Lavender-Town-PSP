@@ -23,5 +23,6 @@ int game_text_length(int room);
 void game_set_control_labels(const char *start,const char *menu);
 void game_render_controls(uint32_t *out,int pitch,int w,int h,const char *const *labels,const char *const *values,int selected,const char *message,int capture,unsigned pulse_step);
 void game_render(const Game *g,uint32_t *out,int pitch,int width,int height);
+int game_render_changed(const Game *previous,const Game *current);
 int game_solid(const Game *g,int x,int y);
 #endif

@@ -7,11 +7,13 @@ The original Windows game was created by supmaster004 (Adrien Dittrick) using Ga
 ## Features
 
 - All seven story rooms, with the original maps, dialogue, music and horror effects adapted to the PSP.
-- Tested on real PSP-1000 hardware, with 30 Hz game logic and a square, non-stretched display mode.
+- Tested on real PSP-1000 hardware at 222 MHz CPU / 111 MHz bus, with 30 Hz game logic and a square, non-stretched display mode.
 - Configurable buttons, D-pad and analog movement, and native-resolution menu and story text.
-- Streaming MP3 playback, short PCM sound effects, and lossless LZ4 graphics compression.
+- Cached MP3 playback with streaming fallback, short PCM sound effects, smooth stereo mixing and lossless LZ4 graphics compression.
 - Approximately 10 MiB of generated resources (about 91% smaller than the earlier uncompressed PSP build).
-- BMP screenshots and diagnostic logs.
+- Optimized scanline rendering, unchanged-frame skipping and DMA framebuffer transfers where supported.
+- Improved normal-world dialogue layout and VBR encoding for the introductory music.
+- No automatic diagnostic logs or screenshot files are written during gameplay.
 
 ## Build from source (Linux / WSL)
 
@@ -54,10 +56,9 @@ Copy the entire generated directory `dist/PSP/GAME/EscapeFromLavenderTown/` into
 | START | Start game |
 | SELECT | Controls menu (during the introduction) |
 | L | Switch display mode |
-| HOME / Square | Story transition to the cursed world (when available) |
-| Triangle + R | Save a screenshot |
+| HOME | Story transition to the cursed world (when available); exit at the ending |
 
-The controls menu supports remapping and resetting to defaults. Screenshots and diagnostic logs are stored alongside the executable. HOME handling during the story is adapted to PSP system behavior; Square is the fallback.
+The controls menu supports remapping and resetting to defaults. Only control settings are saved alongside the executable. HOME handling during the story is adapted to PSP system behavior. Square is available for custom bindings.
 
 **Content warning:** the game includes sudden sounds, unsettling imagery and flashing visuals. Use moderate volume.
 
@@ -69,7 +70,7 @@ After preparing the assets:
 bash tests/run.sh
 ```
 
-This exercises all seven rooms, 22 interactions, 11 traversed warps and all 11 sound IDs. Additional test sources cover controls, text, screenshot input, menu animation and MP3 playback.
+This exercises all seven rooms, 22 interactions, 11 traversed warps, all 11 sound IDs, pixel equality when unchanged frames are skipped, controls, dialogue layout, menu animation and audio mixing. MP3 playback tests run as part of the PSP build.
 
 ## Credits and rights
 

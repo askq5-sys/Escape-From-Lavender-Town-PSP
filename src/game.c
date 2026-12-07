@@ -10,6 +10,7 @@
 #define BLACK 0xff000000u
 #define PI 3.14159265358979323846
 static unsigned char *visual;
+static unsigned char opaque[sizeof images/sizeof images[0]];
 static uint32_t frame[300*300];
 static int cw,ch;
 static char start_label[32]="START",menu_label[32]="SELECT";
@@ -20,13 +21,33 @@ static const char *intro_string(void){
  return intro_full;
 }
 void game_set_control_labels(const char *start,const char *menu){snprintf(start_label,sizeof start_label,"%s",start);snprintf(menu_label,sizeof menu_label,"%s",menu);intro_full[0]=0;text_revision++;}
-int game_text_length(int room){return (int)strlen(room==9?intro_string():end_text);}
+/* Older generated data headers may still contain the original PC key name.
+ * Normalize the ending at runtime too, so rebuilding assets is not required. */
+static const char *ending_home_text(const char *src,char *out,size_t cap){
+ const char *p=strstr(src,"escape");if(!p)p=strstr(src,"Escape");if(!p)p=strstr(src,"ESCAPE");
+ if(!p)return src;
+ int n=snprintf(out,cap,"%.*sHOME%s",(int)(p-src),src,p+6);
+ return n>=0&&(size_t)n<cap?out:src;
+}
+static const char *end_string(void){
+ static char text[sizeof end_text];static const char *result;
+ if(!result)result=ending_home_text(end_text,text,sizeof text);
+ return result;
+}
+int game_text_length(int room){return (int)strlen(room==9?intro_string():end_string());}
 static int min(int a,int b){return a<b?a:b;}
 static int max(int a,int b){return a>b?a:b;}
 static int clamp(int v,int lo,int hi){return min(max(v,lo),hi);}
 static void sound(Game *g,SoundCommand c,int id){if(g->audio)g->audio(c,id);}
 static uint32_t rand32(Game *g){g->rng^=g->rng<<13;g->rng^=g->rng>>17;g->rng^=g->rng<<5;return g->rng;}
-int game_load_visual(const char *name){FILE *f=fopen(name,"rb");if(!f)return 0;unsigned char *v=malloc(VISUAL_SIZE);if(!v){fclose(f);return 0;}int ok=vp_load(f,v,VISUAL_SIZE);fclose(f);if(!ok){free(v);return 0;}free(visual);visual=v;return 1;}
+int game_load_visual(const char *name){FILE *f=fopen(name,"rb");if(!f)return 0;unsigned char *v=malloc(VISUAL_SIZE);if(!v){fclose(f);return 0;}int ok=vp_load(f,v,VISUAL_SIZE);fclose(f);if(!ok){free(v);return 0;}free(visual);visual=v;
+ /* Classify actual loaded images, rather than assuming atlas transparency. */
+ for(unsigned i=0;i<sizeof images/sizeof images[0];i++){
+  const ImageInfo *im=&images[i];const unsigned char *a=visual+im->offset+3;
+  unsigned n=(unsigned)im->w*im->h,k=0;while(k<n&&a[k*4]==255)k++;
+  opaque[i]=(k==n);
+ }
+ return 1;}
 void game_unload_visual(void){free(visual);visual=NULL;}
 static const Town *town(const Game *g){return g->room==5?&town_5:&town_4;}
 static void camera(Game *g){const Town *t=town(g);if(g->room==5){g->vw=(int)(160+20*sin(g->flash_timer*PI/50));g->vh=(int)(160+20*cos(g->flash_timer*PI/50));g->vx=g->px-g->vw/2;g->vy=g->py-g->vh/2;}else {g->vw=g->vh=160;g->vx=clamp(g->px-80,0,t->w-160);g->vy=clamp(g->py-80,0,t->h-160);}}
@@ -46,7 +67,7 @@ void game_step(Game *g,uint32_t keys){uint32_t press=keys&~g->previous,release=g
  if((press&K_SCALE)&&(g->room==9||g->room==4||g->room==10))g->fit=!g->fit;
  switch(g->room){
  case 2:if(press&K_ESC){g->quit_reason="warning: escape";g->quit=1;}else if(press)game_enter(g,9);break;
- case 9:case 10:{const char *s=g->room==9?intro_string():end_text;int n=(int)strlen(s);if(g->typed<n){if(s[g->typed]!=' '&&s[g->typed]!='#'&&s[g->typed]!='\n')sound(g,SOUND_PLAY,21);g->typed++;}if(press&K_Q){g->quit_reason="text: Q";g->quit=1;}else if(g->room==9&&(press&K_SKIP))game_enter(g,4);else if(g->room==10&&(press&K_ESC)){g->quit_reason="ending: escape";g->quit=1;}else if(g->typed>=(g->room==9?(int)strlen(intro_text):n)&&(press&K_START)){if(g->room==9)game_enter(g,4);else {g->quit_reason="ending: enter";g->quit=1;}}break;}
+ case 9:case 10:{const char *s=g->room==9?intro_string():end_string();int n=(int)strlen(s);if(g->typed<n){if(s[g->typed]!=' '&&s[g->typed]!='#'&&s[g->typed]!='\n')sound(g,SOUND_PLAY,21);g->typed++;}if(press&K_Q){g->quit_reason="text: Q";g->quit=1;}else if(g->room==9&&(press&K_SKIP))game_enter(g,4);else if(g->room==10&&(press&K_ESC)){g->quit_reason="ending: escape";g->quit=1;}else if(g->typed>=(g->room==9?(int)strlen(intro_text):n)&&(press&K_START)){if(g->room==9)game_enter(g,4);else {g->quit_reason="ending: enter";g->quit=1;}}break;}
  case 6:if(g->tick==100)sound(g,SOUND_PLAY,17);if(g->tick>=150)game_enter(g,7);break;
  case 7:if(g->tick==5||g->tick==60)g->fit=0;else if(g->tick==50)g->fit=1;if(g->tick>=100)game_enter(g,5);break;
  case 4:case 5:{
@@ -65,10 +86,46 @@ void game_step(Game *g,uint32_t keys){uint32_t press=keys&~g->previous,release=g
   camera(g);break;}
  default:g->quit_reason="invalid room";g->quit=1;}
 }
-static uint32_t blend(uint32_t dst,uint32_t src,int alpha){unsigned sa=src>>24;if(!sa||!alpha)return dst;if(sa==255&&alpha==255)return src;unsigned a=alpha==255?sa:(sa*alpha+127)/255;if(a==255)return src|0xff000000u;if(!a)return dst;unsigned b=255-a;unsigned r=((src&255)*a+(dst&255)*b+127)/255;unsigned g=(((src>>8)&255)*a+((dst>>8)&255)*b+127)/255;unsigned bl=(((src>>16)&255)*a+((dst>>16)&255)*b+127)/255;return r|(g<<8)|(bl<<16)|0xff000000u;}
-static void clear(uint32_t c){for(int i=0;i<cw*ch;i++)frame[i]=c;}
-static void rect(int x,int y,int w,int h,uint32_t color,int alpha){for(int j=max(0,y);j<min(ch,y+h);j++)for(int i=max(0,x);i<min(cw,x+w);i++)frame[j*cw+i]=blend(frame[j*cw+i],color,alpha);}
-static uint32_t pixel(const ImageInfo *im,int x,int y){const unsigned char *p=visual+im->offset+(y*im->w+x)*4;return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
+/* Rounded division by 255 for two independent 16-bit lanes. The largest
+ * numerator is 255*255+127; adding the correction cannot carry across lanes. */
+static inline uint32_t div255_rb(uint32_t n){return ((n+0x00010001u+((n>>8)&0x00ff00ffu))>>8)&0x00ff00ffu;}
+static uint32_t blend(uint32_t dst,uint32_t src,int alpha){
+ unsigned sa=src>>24;if(!sa||!alpha)return dst;if(sa==255&&alpha==255)return src;
+ unsigned a=alpha==255?sa:(sa*alpha+127)/255;if(a==255)return src|0xff000000u;if(!a)return dst;
+ unsigned b=255-a;
+ /* The original warp transition can pass alpha=260. Preserve its exact
+  * unsigned arithmetic rather than silently changing the visual effect. */
+ if(a>255){unsigned r=((src&255)*a+(dst&255)*b+127)/255;unsigned g=(((src>>8)&255)*a+((dst>>8)&255)*b+127)/255;unsigned bl=(((src>>16)&255)*a+((dst>>16)&255)*b+127)/255;return r|(g<<8)|(bl<<16)|0xff000000u;}
+ uint32_t rb=(src&0x00ff00ffu)*a+(dst&0x00ff00ffu)*b+0x007f007fu;
+ unsigned g=(((src>>8)&255)*a+((dst>>8)&255)*b+127)/255;
+ return div255_rb(rb)|(g<<8)|0xff000000u;
+}
+static void fill_pixels(uint32_t *dst,int n,uint32_t c){for(int i=0;i<n;i++)dst[i]=c;}
+static void clear(uint32_t c){fill_pixels(frame,cw*ch,c);}
+static void rect(int x,int y,int w,int h,uint32_t color,int alpha){
+ int x0=max(0,x),x1=min(cw,x+w),y0=max(0,y),y1=min(ch,y+h);if(alpha<=0||x0>=x1||y0>=y1)return;
+ if(color==BLACK&&alpha<=255){
+  if(alpha==255){for(int j=y0;j<y1;j++)fill_pixels(frame+j*cw+x0,x1-x0,BLACK);return;}
+  /* For alpha=128, rounded x*127/255 is exactly floor(x/2)
+   * for every 8-bit channel. The cursed dialog uses this every frame. */
+  if(alpha==128){for(int j=y0;j<y1;j++){uint32_t *d=frame+j*cw+x0;int n=x1-x0;for(int i=0;i<n;i++)d[i]=((d[i]&0x00fefefeu)>>1)|BLACK;}return;}
+  /* Exact special case for the full-screen dialog/warp darkening. */
+  unsigned b=255-alpha;
+  for(int j=y0;j<y1;j++){uint32_t *d=frame+j*cw+x0;for(int i=x0;i<x1;i++,d++){
+   uint32_t c=*d,rb=(c&0x00ff00ffu)*b+0x007f007fu;
+   unsigned g=(((c>>8)&255)*b+127)/255;*d=div255_rb(rb)|(g<<8)|BLACK;
+  }}return;
+ }
+ for(int j=y0;j<y1;j++)for(int i=x0;i<x1;i++)frame[j*cw+i]=blend(frame[j*cw+i],color,alpha);
+}
+static uint32_t load_pixel(const unsigned char *p){
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+ uint32_t c;memcpy(&c,p,4);return c;
+#else
+ return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);
+#endif
+}
+static uint32_t pixel(const ImageInfo *im,int x,int y){return load_pixel(visual+im->offset+(y*im->w+x)*4);}
 static void blit(int image,int sx,int sy,int w,int h,int x,int y,int dw,int dh,int alpha,uint32_t tint){
  if(!visual||image<0||image>=(int)(sizeof images/sizeof images[0])||w<=0||h<=0||dw<=0||dh<=0||alpha==0)return;
  const ImageInfo *im=&images[image];int x0=max(0,x),x1=min(cw,x+dw),y0=max(0,y),y1=min(ch,y+dh);
@@ -76,8 +133,24 @@ static void blit(int image,int sx,int sy,int w,int h,int x,int y,int dw,int dh,i
  if(w==dw&&h==dh){
   x0=max(x0,x-sx);x1=min(x1,x+im->w-sx);y0=max(y0,y-sy);y1=min(y1,y+im->h-sy);
   if(x0>=x1||y0>=y1)return;
+  /* The town atlases and warning/flash backgrounds are opaque. Copy whole
+   * clipped scanlines when no tint/fade is required. */
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+  if(opaque[image]&&alpha==255&&tint==WHITE){
+   for(int j=y0;j<y1;j++)memcpy(frame+j*cw+x0,visual+im->offset+((j-y+sy)*im->w+x0-x+sx)*4,(size_t)(x1-x0)*4);
+   return;
+  }
+#endif
   for(int j=y0;j<y1;j++){uint32_t *dst=frame+j*cw+x0;const unsigned char *src=visual+im->offset+((j-y+sy)*im->w+x0-x+sx)*4;
-   for(int i=x0;i<x1;i++,src+=4,dst++){unsigned a=src[3];if(!a)continue;uint32_t c=(uint32_t)src[0]|((uint32_t)src[1]<<8)|((uint32_t)src[2]<<16)|((uint32_t)a<<24);if(tint!=WHITE)c=(c&0xff000000u)|(tint&0xffffffu);*dst=blend(*dst,c,alpha);}}
+   for(int i=x0;i<x1;i++,src+=4,dst++){unsigned a=src[3];if(!a)continue;uint32_t c=load_pixel(src);if(tint!=WHITE)c=(c&0xff000000u)|(tint&0xffffffu);*dst=blend(*dst,c,alpha);}}
+  return;
+ }
+ /* Small scaled glyphs: compute the X mapping once instead of dividing
+  * for every pixel of every glyph row. Keep clipping and floor mapping. */
+ if(x1-x0<=64){int map[64];for(int i=x0;i<x1;i++)map[i-x0]=sx+(i-x)*w/dw;
+  for(int j=y0;j<y1;j++){int py=sy+(j-y)*h/dh;if(py<0||py>=im->h)continue;
+   uint32_t *dst=frame+j*cw+x0;const unsigned char *row=visual+im->offset+py*im->w*4;
+   for(int i=0;i<x1-x0;i++){int px=map[i];if(px<0||px>=im->w)continue;const unsigned char *src=row+px*4;if(!src[3])continue;uint32_t c=load_pixel(src);if(tint!=WHITE)c=(c&0xff000000u)|(tint&0xffffffu);dst[i]=blend(dst[i],c,alpha);}}
   return;
  }
  for(int j=y0;j<y1;j++){int py=sy+(j-y)*h/dh;if(py<0||py>=im->h)continue;for(int i=x0;i<x1;i++){int px=sx+(i-x)*w/dw;if(px<0||px>=im->w)continue;uint32_t c=pixel(im,px,py);if(tint!=WHITE)c=(c&0xff000000u)|(tint&0xffffffu);frame[j*cw+i]=blend(frame[j*cw+i],c,alpha);}}
@@ -120,7 +193,7 @@ static int layout_page(const char *s,int wrap,int line,int blank){
  return y+TEXT_INK_H;
 }
 static void page_render(const Game *g,uint32_t *out,int pitch,int w,int h){
- const char *s=g->room==9?intro_string():end_text;
+ const char *s=g->room==9?intro_string():end_string();
  if(page_room!=g->room||page_fit!=g->fit||page_w!=w||page_h!=h||page_rev!=text_revision){
   page_room=g->room;page_fit=g->fit;page_w=w;page_h=h;page_rev=text_revision;
   int width=min(w-16,g->fit?400:340);if(width<1)return;
@@ -145,9 +218,26 @@ static void page_render(const Game *g,uint32_t *out,int pitch,int w,int h){
 static void native_line(uint32_t *out,int pitch,int w,int h,int x,int y,const char *s,uint32_t color){
  for(;*s;s++){unsigned char c=(unsigned char)*s;native_glyph(out,pitch,w,h,3,c,x+fonts[3].glyphs[c].offset,y,color);x+=advance(3,c);}
 }
-static void screen_rect(uint32_t *out,int pitch,int w,int h,int x,int y,int rw,int rh,uint32_t color){for(int j=max(0,y);j<min(h,y+rh);j++)for(int i=max(0,x);i<min(w,x+rw);i++)out[j*pitch+i]=color;}
-static void render_town(const Game *g){const Town *t=town(g);cw=g->vw;ch=g->vh;clear(BLACK);for(int i=0;i<t->nt;i++){const MapTile *p=&t->tiles[i];blit(p->image,p->sx,p->sy,p->w,p->h,p->x-g->vx,p->y-g->vy,p->w,p->h,255,WHITE);}int sp=g->dir==0?4:g->dir==1?5:g->dir==2?36:2;sprite(sp,g->walkframe,g->px-g->vx,g->py-g->vy,255);
- for(int i=0;i<t->ni;i++){const MapInstance *p=&t->inst[i];int id=p->obj==30?44:p->obj==35?45:p->obj==36?46:(p->obj==38||p->obj==40)?47:p->obj==39?49:-1;if(id>=0)sprite(id,p->obj==35?g->npc_frame:0,p->x-g->vx,p->y-g->vy,255);}
+static void screen_rect(uint32_t *out,int pitch,int w,int h,int x,int y,int rw,int rh,uint32_t color){int x0=max(0,x),x1=min(w,x+rw);if(x0>=x1)return;for(int j=max(0,y);j<min(h,y+rh);j++)fill_pixels(out+j*pitch+x0,x1-x0,color);}
+/* Build a small list of actual visible objects once per town. The hundreds
+ * of collision/warp records do not need to be inspected on every render. */
+typedef struct {const MapInstance *p;int sprite_id;} DrawNpc;
+static DrawNpc draw_npcs[32];static int draw_count;static const Town *draw_town;
+static int npc_sprite(int obj){return obj==30?44:obj==35?45:obj==36?46:(obj==38||obj==40)?47:obj==39?49:-1;}
+static void render_town(const Game *g){
+ const Town *t=town(g);cw=g->vw;ch=g->vh;
+ /* If an opaque tile covers the viewport, all earlier layers and the
+  * black clear are invisible. Start at the last such tile. */
+ int first=0,covered=0;
+ if(visual)for(int i=t->nt-1;i>=0;i--){const MapTile *p=&t->tiles[i];const ImageInfo *im=&images[p->image];
+  if(opaque[p->image]&&p->sx>=0&&p->sy>=0&&p->sx+p->w<=im->w&&p->sy+p->h<=im->h&&p->x<=g->vx&&p->y<=g->vy&&p->x+p->w>=g->vx+cw&&p->y+p->h>=g->vy+ch){first=i;covered=1;break;}}
+ if(!covered)clear(BLACK);
+ for(int i=first;i<t->nt;i++){const MapTile *p=&t->tiles[i];blit(p->image,p->sx,p->sy,p->w,p->h,p->x-g->vx,p->y-g->vy,p->w,p->h,255,WHITE);}
+ int sp=g->dir==0?4:g->dir==1?5:g->dir==2?36:2;sprite(sp,g->walkframe,g->px-g->vx,g->py-g->vy,255);
+ if(draw_town!=t){draw_town=t;draw_count=0;for(int i=0;i<t->ni;i++){const MapInstance *p=&t->inst[i];int id=npc_sprite(p->obj);if(id<0)continue;if(draw_count==32){draw_count=-1;break;}draw_npcs[draw_count++]=(DrawNpc){p,id};}}
+ if(draw_count>=0){for(int i=0;i<draw_count;i++){const MapInstance *p=draw_npcs[i].p;sprite(draw_npcs[i].sprite_id,p->obj==35?g->npc_frame:0,p->x-g->vx,p->y-g->vy,255);}}
+ else for(int i=0;i<t->ni;i++){const MapInstance *p=&t->inst[i];int id=npc_sprite(p->obj);if(id>=0)sprite(id,p->obj==35?g->npc_frame:0,p->x-g->vx,p->y-g->vy,255);}
+
  if(g->warp){int a=g->warp<=12?min(255,g->warp*26):max(0,(23-g->warp)*26);rect(0,0,cw,ch,BLACK,a);}
  if(g->dialog_active){if(g->room==4){sprite(42,0,0,112,255);if(g->chars>=g->dialog_len)sprite(41,0,148,148,255);}else {rect(0,0,cw,ch,BLACK,128);float fx=.8f+(g->rng%10)*.01f,fy=.5f+((g->tick*7)%10)*.01f;text(2,0,60,g->dialog,140,20,fx,fy,WHITE);}}
  if(g->room==5&&g->flash_visible)sprite(48,g->flash_frame,-10,-10,255);
@@ -181,41 +271,84 @@ static void dialog_glyph(uint32_t *out,int pitch,int w,int h,unsigned char c,int
   if(a){uint32_t *d=out+(y+j)*pitch+x+i;*d=blend(*d,a<<24,255);}
  }
 }
+/* Ordinary-town dialog: keep word boundaries and measure glyph ink, not
+ * only the advance (some glyphs extend past their advance). */
+#define DIALOG_WRAP 140
+#define DIALOG_LEFT 8
+#define DIALOG_TOP 118
+#define DIALOG_BOTTOM 154
+#define DIALOG_LINE_STEP 12
 static int dialog_layout(const char *s,TextPos *pos,int wrap){
  int x=0,y=0;
  for(int i=0;s[i]&&i<511;i++){
   unsigned char c=s[i];pos[i]=(TextPos){-1,-1};if(c=='#'||c=='\n'){x=0;y++;continue;}if(c=='\r')continue;
-  if(c!=' '&&(i==0||s[i-1]==' '||s[i-1]=='#'||s[i-1]=='\n')){int word=0;for(int j=i;s[j]&&s[j]!=' '&&s[j]!='#'&&s[j]!='\n';j++)word+=advance(0,(unsigned char)s[j]);if(x&&x+word>wrap){x=0;y++;}}
-  int a=advance(0,c);if(x+a>wrap){if(c==' ')continue;x=0;y++;}
-  if(c!=' ')pos[i]=(TextPos){x+fonts[0].glyphs[c].offset,y};
-  x+=a;
+  if(c==' '){if(x&&x+advance(0,c)<=wrap)x+=advance(0,c);continue;}
+  if(i==0||s[i-1]==' '||s[i-1]=='#'||s[i-1]=='\n'){
+   int pen=0,word=0;for(int j=i;j<511&&s[j]&&s[j]!=' '&&s[j]!='#'&&s[j]!='\n'&&s[j]!='\r';j++){
+    unsigned char q=(unsigned char)s[j];const Glyph *gl=&fonts[0].glyphs[q];word=max(word,pen+gl->offset+gl->w);pen+=advance(0,q);
+   }word=max(word,pen);if(x&&x+word>wrap){x=0;y++;}
+  }
+  const Glyph *gl=&fonts[0].glyphs[c];int a=advance(0,c);if(x&&x+max(a,gl->offset+gl->w)>wrap){x=0;y++;}
+  /* A negative first bearing must not place a glyph outside the panel. */
+  if(!x&&gl->offset<0)x=-gl->offset;
+  pos[i]=(TextPos){x+gl->offset,y};x+=a;
  }
  return y+1;
 }
+static int dialog_top(int lines){
+ int height=10+(lines-1)*DIALOG_LINE_STEP;
+ return DIALOG_TOP+max(0,(DIALOG_BOTTOM-DIALOG_TOP-height)/2);
+}
 static void dialog_render_native(const Game *g,uint32_t *out,int pitch,int w,int h,int ox,int oy,int dw,int dh){
  int scale=min(dw,dh)*256/160;if(scale<1)return;
- TextPos pos[512];int lines=dialog_layout(g->dialog,pos,144);int top=lines>2?118:123,sep=lines>2?12:15;
+ TextPos pos[512];int lines=dialog_layout(g->dialog,pos,DIALOG_WRAP),top=dialog_top(lines);
  for(int i=0;i<min(g->chars,511)&&g->dialog[i];i++)if(pos[i].x>=0){
-  dialog_glyph(out,pitch,w,h,(unsigned char)g->dialog[i],ox+(8+pos[i].x)*dw/160,oy+(top+pos[i].y*sep)*dh/160,scale);
+  dialog_glyph(out,pitch,w,h,(unsigned char)g->dialog[i],ox+(DIALOG_LEFT+pos[i].x)*dw/160,oy+(top+pos[i].y*DIALOG_LINE_STEP)*dh/160,scale);
  }
 }
-void game_render(const Game *g,uint32_t *out,int pitch,int w,int h){if(!out||w<=0||h<=0||pitch<w)return;for(int y=0;y<h;y++)for(int x=0;x<w;x++)out[y*pitch+x]=BLACK;
- if(g->room==9||g->room==10){page_render(g,out,pitch,w,h);return;}
+void game_render(const Game *g,uint32_t *out,int pitch,int w,int h){if(!out||w<=0||h<=0||pitch<w)return;
+ if(g->room==9||g->room==10){screen_rect(out,pitch,w,h,0,0,w,h,BLACK);page_render(g,out,pitch,w,h);return;}
  page_cache=0;page_room=-1;
- switch(g->room){case 2:cw=ch=300;clear(WHITE);sprite(43,0,0,0,min(255,g->tick*26));break;case 4:case 5:render_town(g);break;case 6:cw=ch=1;clear(WHITE);break;case 7:cw=900;ch=707;break;default:return;}
+ switch(g->room){case 2:cw=ch=300;clear(WHITE);sprite(43,0,0,0,min(255,g->tick*26));break;case 4:case 5:render_town(g);break;case 6:cw=ch=1;clear(WHITE);break;case 7:cw=900;ch=707;break;default:screen_rect(out,pitch,w,h,0,0,w,h,BLACK);return;}
  int dw,dh;int aspectw=(g->room==4||g->room==5)?160:cw,aspecth=(g->room==4||g->room==5)?160:ch;if(g->room==6){dw=dh=1;}else if(w*aspecth<h*aspectw){dw=w;dh=w*aspecth/aspectw;}else{dh=h;dw=h*aspectw/aspecth;}
  /* The Windows window/fullscreen toggles are emulated inside the PSP display. */
  if(!g->fit&&(g->room==4||g->room==9||g->room==10)){dw=min(dw,aspectw);dh=min(dh,aspecth);}if(g->room==7&&!g->fit){dw=dw*3/4;dh=dh*3/4;}int ox=(w-dw)/2,oy=(h-dh)/2;
- if(g->room==2){dw=dw*9/10;dh=dh*9/10;ox=(w-dw)/2;oy=(h-dh)/2;for(int y=0;y<h;y++)for(int x=0;x<w;x++)out[y*pitch+x]=frame[0];}
- if(dw<=0||dh<=0)return;
- /* Exact nearest-neighbor mapping, with divisions outside the inner loop. */
- int qx=cw/dw,rx=cw%dw,qy=ch/dh,ry=ch%dh,sy=0,ey=0;
- for(int y=0;y<dh;y++){uint32_t *dst=out+(oy+y)*pitch+ox;int sx=0,ex=0;
-  if(g->room==7){for(int x=0;x<dw;x++){dst[x]=visual?blend(0xffc0c0c0u,pixel(&images[FLASH_BG],sx,sy),255):0xffc0c0c0u;sx+=qx;ex+=rx;if(ex>=dw){ex-=dw;sx++;}}}
-  else{const uint32_t *src=frame+sy*cw;for(int x=0;x<dw;x++){dst[x]=src[sx];sx+=qx;ex+=rx;if(ex>=dw){ex-=dw;sx++;}}}
-  sy+=qy;ey+=ry;if(ey>=dh){ey-=dh;sy++;}
+ uint32_t margin=BLACK;
+ if(g->room==2){dw=dw*9/10;dh=dh*9/10;ox=(w-dw)/2;oy=(h-dh)/2;margin=frame[0];}
+ if(dw<=0||dh<=0){screen_rect(out,pitch,w,h,0,0,w,h,margin);return;}
+ /* Every output pixel is written once, apart from dialog overlays. */
+ screen_rect(out,pitch,w,h,0,0,w,oy,margin);
+ screen_rect(out,pitch,w,h,0,oy+dh,w,h-oy-dh,margin);
+ screen_rect(out,pitch,w,h,0,oy,ox,dh,margin);
+ screen_rect(out,pitch,w,h,ox+dw,oy,w-ox-dw,dh,margin);
+ /* Same exact floor mapping as the old accumulator. Precompute horizontal
+  * indices once per frame; reuse output rows when source Y repeats. */
+ /* Quotient/remainder stepping is identical to floor(i*src/dst),
+  * without hundreds of integer divides per frame on Allegrex. */
+ int xmap[480],mapped=dw<=480;
+ if(mapped){int q=cw/dw,r=cw%dw,k=0,err=0;for(int x=0;x<dw;x++){xmap[x]=k;k+=q;err+=r;if(err>=dw){err-=dw;k++;}}}
+ int prev_sy=-1,sy_next=0,sy_err=0,yq=ch/dh,yr=ch%dh;
+ for(int y=0;y<dh;y++){uint32_t *dst=out+(oy+y)*pitch+ox;int sy=sy_next;sy_next+=yq;sy_err+=yr;if(sy_err>=dh){sy_err-=dh;sy_next++;}
+  if(sy==prev_sy){memcpy(dst,dst-pitch,(size_t)dw*4);continue;}prev_sy=sy;
+  if(g->room==7){const ImageInfo *im=&images[FLASH_BG];
+   for(int x=0;x<dw;x++){int sx=mapped?xmap[x]:x*cw/dw;uint32_t c=visual?pixel(im,sx,sy):0xffc0c0c0u;dst[x]=opaque[FLASH_BG]?c:blend(0xffc0c0c0u,c,255);}}
+  else{const uint32_t *src=frame+sy*cw;if(dw==cw)memcpy(dst,src,(size_t)dw*4);else if(mapped){int x=0;for(;x+3<dw;x+=4){dst[x]=src[xmap[x]];dst[x+1]=src[xmap[x+1]];dst[x+2]=src[xmap[x+2]];dst[x+3]=src[xmap[x+3]];}for(;x<dw;x++)dst[x]=src[xmap[x]];}else for(int x=0;x<dw;x++)dst[x]=src[x*cw/dw];}
  }
  if(g->room==4&&g->dialog_active)dialog_render_native(g,out,pitch,w,h,ox,oy,dw,dh);
+}
+
+/* Only visible state participates. Logic, input and audio still tick at 30 Hz. */
+int game_render_changed(const Game *a,const Game *b){
+ if(a->room!=b->room||a->fit!=b->fit)return 1;
+ switch(a->room){
+ case 2:return min(a->tick,10)!=min(b->tick,10);
+ case 6:case 7:return 0;
+ case 9:case 10:return a->typed!=b->typed;
+ case 5:
+  return a->px!=b->px||a->py!=b->py||a->vx!=b->vx||a->vy!=b->vy||a->vw!=b->vw||a->vh!=b->vh||a->dir!=b->dir||a->walkframe!=b->walkframe||a->npc_frame!=b->npc_frame||a->warp!=b->warp||a->flash_visible!=b->flash_visible||(a->flash_visible&&a->flash_frame!=b->flash_frame)||a->dialog_active!=b->dialog_active||(a->dialog_active&&(a->rng%10!=b->rng%10||(a->tick*7)%10!=(b->tick*7)%10||strcmp(a->dialog,b->dialog)));
+ case 4:return a->px!=b->px||a->py!=b->py||a->vx!=b->vx||a->vy!=b->vy||a->vw!=b->vw||a->vh!=b->vh||a->dir!=b->dir||a->walkframe!=b->walkframe||a->npc_frame!=b->npc_frame||a->warp!=b->warp||a->dialog_active!=b->dialog_active||(a->dialog_active&&(a->chars!=b->chars||a->dialog_len!=b->dialog_len||strcmp(a->dialog,b->dialog)));
+ default:return 1;
+ }
 }
 
 /* Native menu, same glyphs as the prologue; no stretched menu texture. */

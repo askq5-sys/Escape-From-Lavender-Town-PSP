@@ -20,7 +20,6 @@ EBOOT.PBP
 /tests/test_controls
 /tests/test_menu_pulse
 /tests/test_mp3
-/tests/test_shot_combo
 /tests/test_text
 /PACK_REPORT.json
 /src/game_data.h

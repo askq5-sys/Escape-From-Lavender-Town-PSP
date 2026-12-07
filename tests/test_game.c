@@ -6,7 +6,23 @@
 #include <string.h>
 static unsigned sounds[3][27],steps;
 static void audio(SoundCommand c,int id){assert(c>=0&&c<=2&&id>=0&&id<27);sounds[c][id]++;}
-static void step(Game *g,unsigned k){game_step(g,k);steps++;}
+#ifdef TEST_RENDER
+/* Exercise the exact skip predicate throughout the complete playthrough. */
+static uint32_t always_frame[512*272],kept_frame[512*272];
+static Game drawn;static int drawn_valid;static unsigned skipped,rendered;
+static void check_render(Game *g){
+ game_render(g,always_frame,512,480,272);
+ if(!drawn_valid||game_render_changed(&drawn,g)){
+  game_render(g,kept_frame,512,480,272);drawn=*g;drawn_valid=1;rendered++;
+ }else skipped++;
+ for(int y=0;y<272;y++)assert(!memcmp(always_frame+y*512,kept_frame+y*512,480*4));
+}
+#endif
+static void step(Game *g,unsigned k){game_step(g,k);steps++;
+#ifdef TEST_RENDER
+ check_render(g);
+#endif
+}
 static void wait(Game *g,int n){while(n--)step(g,0);}
 static void press(Game *g,unsigned k){step(g,k);step(g,0);}
 static uint32_t screen[512*272];
@@ -26,4 +42,8 @@ int main(int argc,char **argv){assert(game_load_visual("data/visual.lz4"));Game 
  /* Visit every sign in the altered town before the final NPC. */
  for(int i=0;i<town_5.ni;i++){const MapInstance *p=&town_5.inst[i];if(p->obj!=29)continue;approach(&g,p->x,p->y);if(strstr(p->text,"{PLAYER}"))assert(strstr(g.dialog,"TESTER"));finish_dialog(&g,1);assert(g.room==5);}
  for(int i=0;i<town_5.ni;i++){const MapInstance *p=&town_5.inst[i];if(p->obj!=40)continue;approach(&g,p->x,p->y);finish_dialog(&g,7);assert(g.room==10);}
- wait(&g,1000);render(&g,argc>1?"tests/ending.ppm":NULL);press(&g,K_ESC);assert(g.quit);for(int i=16;i<=26;i++)assert(sounds[SOUND_PLAY][i]||sounds[SOUND_LOOP][i]);assert(interactions==22);printf("PASS: all 7 rooms, %d interactions, %d traversed warps, %u simulated 30-Hz ticks, all 11 sound IDs\n",interactions,warps,steps);game_unload_visual();(void)argv;return 0;}
+ wait(&g,1000);render(&g,argc>1?"tests/ending.ppm":NULL);press(&g,K_ESC);assert(g.quit);for(int i=16;i<=26;i++)assert(sounds[SOUND_PLAY][i]||sounds[SOUND_LOOP][i]);assert(interactions==22);printf("PASS: all 7 rooms, %d interactions, %d traversed warps, %u simulated 30-Hz ticks, all 11 sound IDs\n",interactions,warps,steps);
+#ifdef TEST_RENDER
+ assert(skipped&&rendered);printf("PASS: unchanged-frame skipping, %u rendered / %u skipped, %u pixel comparisons\n",rendered,skipped,steps);
+#endif
+ game_unload_visual();(void)argv;return 0;}

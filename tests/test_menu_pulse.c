@@ -4,7 +4,7 @@
 #include <string.h>
 static uint32_t pixels[512*272], before[512*272];
 static const char *labels[]={"Movement","Action","Start","Controls Menu","Cursed World","Reset to Defaults","Back"};
-static const char *values[]={"D-Pad + Analog","X","START","SELECT","HOME / Square",NULL,NULL};
+static const char *values[]={"D-Pad + Analog","X","START","SELECT","HOME",NULL,NULL};
 static void draw(int row,int capture,unsigned phase){game_render_controls(pixels,512,480,272,labels,values,row,"Press a button...",capture,phase);}
 static uint32_t sample(int row){return pixels[(36+25*row-3)*512+12];}
 int main(void){assert(game_load_visual("data/visual.lz4"));
